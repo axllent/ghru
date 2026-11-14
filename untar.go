@@ -159,6 +159,12 @@ func extractArchive(filePath string, directory string) error {
 		dir := filepath.Join(directory, filepath.Dir(header.Name))
 		filename := filepath.Join(dir, fileInfo.Name())
 
+		// A directory entry for the destination itself (eg: "./") is harmless, the
+		// destination already exists. Anything else resolving to it is rejected below.
+		if fileInfo.IsDir() && filename == filepath.Clean(directory) {
+			continue
+		}
+
 		// Check for TarSlip vulnerability: Ensure the file path is within the destination directory.
 		if !strings.HasPrefix(filename, filepath.Clean(directory)+string(os.PathSeparator)) {
 			return fmt.Errorf("%s: illegal file path", filename)

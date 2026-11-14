@@ -25,6 +25,12 @@ func unzip(src string, dest string) ([]string, error) {
 		// Store filename/path for returning and using later on
 		filePath := filepath.Join(dest, filepath.Clean(f.Name))
 
+		// A directory entry for the destination itself (eg: "./") is harmless, the
+		// destination already exists. Anything else resolving to it is rejected below.
+		if f.FileInfo().IsDir() && filePath == filepath.Clean(dest) {
+			continue
+		}
+
 		// Check for ZipSlip vulnerability: Ensure the file path is within the destination directory.
 		// More Info: http://bit.ly/2MsjAWE
 		if !strings.HasPrefix(filePath, filepath.Clean(dest)+string(os.PathSeparator)) {

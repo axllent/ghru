@@ -104,3 +104,54 @@ func TestUnzip(t *testing.T) {
 		}
 	})
 }
+
+func TestUnzipRootEntry(t *testing.T) {
+	tests := []struct {
+		name    string
+		first   string
+		want    string
+		wantErr bool
+	}{
+		{name: "dot-slash root directory entry", first: "./", want: "app"},
+		{name: "named directory entry (control)", first: "pkg/", want: "app"},
+		{name: "parent directory entry is rejected", first: "../", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			archive := filepath.Join(tmp, "test.zip")
+			f, err := os.Create(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zw := zip.NewWriter(f)
+			if _, err := zw.Create(tt.first); err != nil {
+				t.Fatal(err)
+			}
+			w, err := zw.Create("app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = w.Write([]byte("bin"))
+			_ = zw.Close()
+			_ = f.Close()
+
+			dest := filepath.Join(tmp, "out")
+			_, err = unzip(archive, dest)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dest, tt.want))
+			if err != nil || string(got) != "bin" {
+				t.Errorf("expected extracted file with %q, got %q (err %v)", "bin", got, err)
+			}
+		})
+	}
+}

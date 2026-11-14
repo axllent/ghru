@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,4 +113,102 @@ func TestTarExtract(t *testing.T) {
 			t.Fatal("expected error for TarSlip path traversal, got nil")
 		}
 	})
+}
+
+func TestTarExtractRootEntry(t *testing.T) {
+	tests := []struct {
+		name    string
+		entries []tar.Header
+		wantErr bool
+	}{
+		{
+			name: "dot-slash root directory entry",
+			entries: []tar.Header{
+				{Name: "./", Typeflag: tar.TypeDir, Mode: 0755},
+				{Name: "./app", Typeflag: tar.TypeReg, Mode: 0755},
+			},
+		},
+		{
+			name: "dot root directory entry",
+			entries: []tar.Header{
+				{Name: ".", Typeflag: tar.TypeDir, Mode: 0755},
+				{Name: "app", Typeflag: tar.TypeReg, Mode: 0755},
+			},
+		},
+		{
+			name: "named directory entry (control)",
+			entries: []tar.Header{
+				{Name: "pkg/", Typeflag: tar.TypeDir, Mode: 0755},
+				{Name: "pkg/app", Typeflag: tar.TypeReg, Mode: 0755},
+			},
+		},
+		{
+			name: "regular file resolving to the destination is rejected",
+			entries: []tar.Header{
+				{Name: ".", Typeflag: tar.TypeReg, Mode: 0644},
+			},
+			wantErr: true,
+		},
+		{
+			name: "parent directory entry is rejected",
+			entries: []tar.Header{
+				{Name: "../", Typeflag: tar.TypeDir, Mode: 0755},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			archive := filepath.Join(tmp, "test.tar.gz")
+			f, err := os.Create(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gw := gzip.NewWriter(f)
+			tw := tar.NewWriter(gw)
+			for _, h := range tt.entries {
+				h := h
+				if h.Typeflag == tar.TypeReg {
+					h.Size = 3
+				}
+				if err := tw.WriteHeader(&h); err != nil {
+					t.Fatal(err)
+				}
+				if h.Typeflag == tar.TypeReg {
+					if _, err := tw.Write([]byte("bin")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			_ = tw.Close()
+			_ = gw.Close()
+			_ = f.Close()
+
+			dest := filepath.Join(tmp, "out")
+			err = tarExtract(archive, dest)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			want := filepath.Join(dest, "app")
+			if strings.HasPrefix(tt.name, "named") {
+				want = filepath.Join(dest, "pkg", "app")
+			}
+			got, err := os.ReadFile(want)
+			if err != nil {
+				t.Fatalf("expected extracted file: %v", err)
+			}
+			if string(got) != "bin" {
+				t.Errorf("expected %q, got %q", "bin", got)
+			}
+		})
+	}
 }
