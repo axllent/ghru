@@ -101,6 +101,12 @@ func (c *Config) Latest() (Release, error) {
 				continue
 			}
 
+			// Asset names are used to build a local file path, so they must
+			// be a plain filename without any path components.
+			if a.Name != filepath.Base(a.Name) || strings.ContainsAny(a.Name, `/\`) {
+				continue
+			}
+
 			fileType, err := detectFileType(a.Name[len(archiveName.String()):])
 			if err != nil {
 				continue
@@ -187,7 +193,7 @@ func (c *Config) SelfUpdate() (Release, error) {
 	// Delete up the temporary directory on exit
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	outFile := filepath.Join(tmpDir, latestRelease.Name)
+	outFile := filepath.Join(tmpDir, filepath.Base(latestRelease.Name))
 
 	if err := downloadToFile(latestRelease.URL, outFile); err != nil {
 		return latestRelease, err

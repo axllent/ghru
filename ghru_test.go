@@ -238,3 +238,53 @@ func TestLatestVersionComparison(t *testing.T) {
 		})
 	}
 }
+
+func TestLatestRejectsAssetNamesWithPathComponents(t *testing.T) {
+	tests := []struct {
+		name      string
+		assetName string
+		wantErr   string
+	}{
+		{name: "plain filename (control)", assetName: "app-linux-amd64.tar.gz"},
+		{name: "parent traversal", assetName: "app-linux-amd64/../../../escaped.tar.gz", wantErr: "no releases found"},
+		{name: "subdirectory", assetName: "app-linux-amd64/sub.tar.gz", wantErr: "no releases found"},
+		{name: "backslash traversal", assetName: `app-linux-amd64\..\escaped.tar.gz`, wantErr: "no releases found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"tag_name": "v2.0.0",
+					"assets": []map[string]any{{
+						"name":                 tt.assetName,
+						"browser_download_url": "http://example.invalid/download",
+					}},
+				}})
+			}))
+			defer srv.Close()
+
+			cfg := Config{
+				Repo:           "owner/repo",
+				ArchiveName:    "app-linux-amd64",
+				BinaryName:     "app",
+				CurrentVersion: "1.0.0",
+				apiBaseURL:     srv.URL,
+			}
+
+			latest, err := cfg.Latest()
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("expected error %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if latest.Name != tt.assetName {
+				t.Errorf("expected asset %q, got %q", tt.assetName, latest.Name)
+			}
+		})
+	}
+}
