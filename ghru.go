@@ -155,10 +155,13 @@ func (r *Release) IsNewerThan(v string) bool {
 	if !strings.HasPrefix(v, "v") {
 		v = "v" + v
 	}
-	if !strings.HasPrefix(r.Tag, "v") {
-		r.Tag = "v" + r.Tag
+
+	tag := r.Tag
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
 	}
-	return !semver.IsValid(v) || (semver.IsValid(r.Tag) && semver.Compare(r.Tag, v) > 0)
+
+	return !semver.IsValid(v) || (semver.IsValid(tag) && semver.Compare(tag, v) > 0)
 }
 
 // SelfUpdate updates the application to the latest Release.

@@ -288,3 +288,29 @@ func TestLatestRejectsAssetNamesWithPathComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestIsNewerThanDoesNotModifyRelease(t *testing.T) {
+	tests := []struct {
+		name      string
+		tag       string
+		version   string
+		wantNewer bool
+	}{
+		{name: "tag without v prefix", tag: "1.2.3", version: "1.0.0", wantNewer: true},
+		{name: "tag with v prefix (control)", tag: "v1.2.3", version: "1.0.0", wantNewer: true},
+		{name: "tag without v prefix, not newer", tag: "1.0.0", version: "v1.0.0", wantNewer: false},
+		{name: "invalid tag", tag: "latest", version: "1.0.0", wantNewer: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := Release{Tag: tt.tag}
+			if got := r.IsNewerThan(tt.version); got != tt.wantNewer {
+				t.Errorf("IsNewerThan(%q) = %v, want %v", tt.version, got, tt.wantNewer)
+			}
+			if r.Tag != tt.tag {
+				t.Errorf("IsNewerThan modified Tag: got %q, want %q", r.Tag, tt.tag)
+			}
+		})
+	}
+}
