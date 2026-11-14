@@ -196,3 +196,58 @@ func TestReplaceFile(t *testing.T) {
 		t.Error(".old temp file should have been removed by replaceFile")
 	}
 }
+
+func TestReplaceFileStaleNewFile(t *testing.T) {
+	tests := []struct {
+		name  string
+		stale string // contents of a leftover <binary>.new, empty for none
+	}{
+		{name: "no stale file (control)"},
+		{name: "stale file longer than new binary", stale: "STALE-LEFTOVER-FROM-A-FAILED-RUN"},
+		{name: "stale file shorter than new binary", stale: "x"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dst := filepath.Join(dir, "app")
+			src := filepath.Join(dir, "src")
+
+			if err := os.WriteFile(dst, []byte("OLD"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(src, []byte("NEW-BINARY"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tt.stale != "" {
+				if err := os.WriteFile(dst+".new", []byte(tt.stale), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := replaceFile(dst, src); err != nil {
+				t.Fatalf("replaceFile failed: %v", err)
+			}
+
+			got, err := os.ReadFile(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != "NEW-BINARY" {
+				t.Errorf("expected %q, got %q", "NEW-BINARY", got)
+			}
+
+			fi, err := os.Stat(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm()&0o100 == 0 {
+				t.Errorf("expected replaced binary to be executable, got %v", fi.Mode())
+			}
+
+			if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
+				t.Error(".new temp file should not remain")
+			}
+		})
+	}
+}

@@ -95,8 +95,14 @@ func replaceFile(dst, src string) error {
 		srcPerms = fi.Mode().Perm()
 	}
 
-	// Create the new file
-	tmpNew, err := os.OpenFile(filepath.Clean(newTmpAbs), os.O_CREATE|os.O_RDWR, srcPerms) // #nosec
+	// Remove any stale <binary>.new left behind by a previous failed update,
+	// otherwise its contents or permissions could leak into the new binary.
+	if err := os.Remove(filepath.Clean(newTmpAbs)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	// Create the new file, failing if something recreated it in the meantime
+	tmpNew, err := os.OpenFile(filepath.Clean(newTmpAbs), os.O_CREATE|os.O_EXCL|os.O_RDWR, srcPerms) // #nosec
 	if err != nil {
 		return err
 	}
