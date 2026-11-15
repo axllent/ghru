@@ -32,8 +32,27 @@ func detectFileType(remainder string) (string, error) {
 	return "", fmt.Errorf("unsupported file type: %s", remainder)
 }
 
-// DownloadToFile downloads a URL to a file
-func downloadToFile(url, fileName string) error {
+// Size ceilings for untrusted data. They default to GitHub's 2 GiB release asset limit
+// and are variables so tests can lower them.
+var (
+	// maxDownloadSize is the most bytes that will be downloaded for a release asset
+	maxDownloadSize int64 = 2 << 30
+	// maxExtractedSize is the most bytes that will be written when extracting an archive
+	maxExtractedSize int64 = 2 << 30
+)
+
+// downloadLimit returns the download limit for a release asset. The size declared by
+// the release is used when it is lower than the ceiling.
+func downloadLimit(declaredSize int64) int64 {
+	if declaredSize > 0 && declaredSize < maxDownloadSize {
+		return declaredSize
+	}
+
+	return maxDownloadSize
+}
+
+// DownloadToFile downloads a URL to a file, failing if the body exceeds maxSize bytes
+func downloadToFile(url, fileName string, maxSize int64) error {
 	// Get the data
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Get(url)
@@ -47,6 +66,10 @@ func downloadToFile(url, fileName string) error {
 		return fmt.Errorf("failed to download file: received status code %d", resp.StatusCode)
 	}
 
+	if resp.ContentLength > maxSize {
+		return fmt.Errorf("failed to download file: size %d exceeds limit of %d bytes", resp.ContentLength, maxSize)
+	}
+
 	// Create the file
 	out, err := os.Create(filepath.Clean(fileName))
 	if err != nil {
@@ -55,10 +78,17 @@ func downloadToFile(url, fileName string) error {
 
 	defer func() { _ = out.Close() }()
 
-	// Write the body to file
-	_, err = io.Copy(out, resp.Body)
+	// Write the body to file, reading one byte past the limit to detect an oversized body
+	n, err := io.Copy(out, io.LimitReader(resp.Body, maxSize+1))
+	if err != nil {
+		return err
+	}
 
-	return err
+	if n > maxSize {
+		return fmt.Errorf("failed to download file: size exceeds limit of %d bytes", maxSize)
+	}
+
+	return nil
 }
 
 // renameFile is os.Rename, replaceable in tests to simulate failures

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -151,6 +152,35 @@ func TestUnzipRootEntry(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(dest, tt.want))
 			if err != nil || string(got) != "bin" {
 				t.Errorf("expected extracted file with %q, got %q (err %v)", "bin", got, err)
+			}
+		})
+	}
+}
+
+func TestUnzipSizeLimit(t *testing.T) {
+	orig := maxExtractedSize
+	defer func() { maxExtractedSize = orig }()
+	maxExtractedSize = 1000
+
+	tests := []struct {
+		name    string
+		files   map[string]string
+		wantErr bool
+	}{
+		{name: "single file exactly at limit (control)", files: map[string]string{"a": strings.Repeat("x", 1000)}},
+		{name: "single file over limit", files: map[string]string{"a": strings.Repeat("x", 1001)}, wantErr: true},
+		{name: "many small files exactly at limit (control)", files: map[string]string{"a": strings.Repeat("x", 500), "b": strings.Repeat("x", 500)}},
+		{name: "many small files over limit in total", files: map[string]string{"a": strings.Repeat("x", 500), "b": strings.Repeat("x", 501)}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := unzip(createZipArchive(t, tt.files), filepath.Join(t.TempDir(), "out"))
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "extraction limit")) {
+				t.Fatalf("expected an extraction limit error, got %v", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}

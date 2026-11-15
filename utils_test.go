@@ -130,7 +130,7 @@ func TestDownloadToFile(t *testing.T) {
 		defer srv.Close()
 
 		out := filepath.Join(t.TempDir(), "out.bin")
-		if err := downloadToFile(srv.URL, out); err != nil {
+		if err := downloadToFile(srv.URL, out, maxDownloadSize); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		got, err := os.ReadFile(out)
@@ -148,7 +148,7 @@ func TestDownloadToFile(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		if err := downloadToFile(srv.URL, filepath.Join(t.TempDir(), "out.bin")); err == nil {
+		if err := downloadToFile(srv.URL, filepath.Join(t.TempDir(), "out.bin"), maxDownloadSize); err == nil {
 			t.Fatal("expected error for 404 response, got nil")
 		}
 	})
@@ -159,7 +159,7 @@ func TestDownloadToFile(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		if err := downloadToFile(srv.URL, filepath.Join(t.TempDir(), "out.bin")); err == nil {
+		if err := downloadToFile(srv.URL, filepath.Join(t.TempDir(), "out.bin"), maxDownloadSize); err == nil {
 			t.Fatal("expected error for 500 response, got nil")
 		}
 	})
@@ -346,6 +346,66 @@ func TestVerifyDigest(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestDownloadToFileSizeLimit(t *testing.T) {
+	body := strings.Repeat("x", 1000)
+
+	tests := []struct {
+		name    string
+		limit   int64
+		chunked bool // omit Content-Length so only the body read can detect the overflow
+		wantErr bool
+	}{
+		{name: "body exactly at limit (control)", limit: 1000},
+		{name: "body exactly at limit, chunked (control)", limit: 1000, chunked: true},
+		{name: "body over limit", limit: 999, wantErr: true},
+		{name: "body over limit, chunked", limit: 999, chunked: true, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.chunked {
+					_, _ = w.Write([]byte(body[:500]))
+					w.(http.Flusher).Flush()
+					_, _ = w.Write([]byte(body[500:]))
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+
+			err := downloadToFile(srv.URL, filepath.Join(t.TempDir(), "out.bin"), tt.limit)
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "exceeds limit")) {
+				t.Fatalf("expected a limit error, got %v", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestDownloadLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared int64
+		want     int64
+	}{
+		{name: "declared size below ceiling", declared: 1234, want: 1234},
+		{name: "no declared size", declared: 0, want: maxDownloadSize},
+		{name: "negative declared size", declared: -1, want: maxDownloadSize},
+		{name: "declared size above ceiling", declared: maxDownloadSize + 1, want: maxDownloadSize},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := downloadLimit(tt.declared); got != tt.want {
+				t.Errorf("downloadLimit(%d) = %d, want %d", tt.declared, got, tt.want)
 			}
 		})
 	}

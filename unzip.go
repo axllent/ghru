@@ -14,6 +14,9 @@ import (
 func unzip(src string, dest string) ([]string, error) {
 	var filenames []string
 
+	// Total bytes written, to defend against decompression bombs
+	var extracted int64
+
 	r, err := zip.OpenReader(src)
 	if err != nil {
 		return filenames, err
@@ -62,7 +65,13 @@ func unzip(src string, dest string) ([]string, error) {
 			return filenames, err
 		}
 
-		_, err = io.Copy(outFile, rc) // #nosec - file is streamed from zip to file
+		// Copy at most the remaining budget plus one byte, to detect an oversized archive
+		remaining := maxExtractedSize - extracted
+		n, err := io.Copy(outFile, io.LimitReader(rc, remaining+1)) // #nosec - file is streamed from zip to file
+		extracted += n
+		if err == nil && extracted > maxExtractedSize {
+			err = fmt.Errorf("archive exceeds the extraction limit of %d bytes", maxExtractedSize)
+		}
 
 		// Close the file without defer to close before next iteration of loop
 		// Preserve the io.Copy error; only overwrite with close errors if copy succeeded.

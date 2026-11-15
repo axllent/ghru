@@ -146,6 +146,9 @@ func extractArchive(filePath string, directory string) error {
 	// Slice to add all extracted directory info for post-processing
 	postExtraction := []DirInfo{}
 
+	// Total bytes written, to defend against decompression bombs
+	var extracted int64
+
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -215,6 +218,12 @@ func extractArchive(filePath string, directory string) error {
 			}
 			if n == 0 {
 				break
+			}
+
+			extracted += int64(n)
+			if extracted > maxExtractedSize {
+				closeFile()
+				return fmt.Errorf("archive exceeds the extraction limit of %d bytes", maxExtractedSize)
 			}
 
 			_, err = writer.Write(buffer[:n])

@@ -198,7 +198,7 @@ func (c *Config) SelfUpdate() (Release, error) {
 
 	outFile := filepath.Join(tmpDir, filepath.Base(latestRelease.Name))
 
-	if err := downloadToFile(latestRelease.URL, outFile); err != nil {
+	if err := downloadToFile(latestRelease.URL, outFile, downloadLimit(latestRelease.Size)); err != nil {
 		return latestRelease, err
 	}
 
