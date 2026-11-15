@@ -202,17 +202,9 @@ func (c *Config) SelfUpdate() (Release, error) {
 		return latestRelease, err
 	}
 
-	// Match the sha256 hash if provided
-	if latestRelease.Digest != "" && strings.HasPrefix(latestRelease.Digest, "sha256:") {
-		hash, err := sha256Checksum(outFile)
-		if err != nil {
-			return latestRelease, fmt.Errorf("failed to calculate sha256 checksum: %w", err)
-		}
-
-		expectedHash := strings.TrimPrefix(latestRelease.Digest, "sha256:")
-		if hash != expectedHash {
-			return latestRelease, fmt.Errorf("sha256 checksum mismatch: expected %s, got %s", expectedHash, hash)
-		}
+	// Verify the download against the release digest, if one is provided
+	if err := verifyDigest(outFile, latestRelease.Digest); err != nil {
+		return latestRelease, err
 	}
 
 	newExec := filepath.Join(tmpDir, c.BinaryName)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -307,6 +308,44 @@ func TestReplaceFileRollsBackOnFailure(t *testing.T) {
 				if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 					t.Errorf("%s should not remain", filepath.Base(leftover))
 				}
+			}
+		})
+	}
+}
+
+func TestVerifyDigest(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good := fmt.Sprintf("%x", sha256.Sum256([]byte("hello")))
+
+	tests := []struct {
+		name    string
+		file    string
+		digest  string
+		wantErr string
+	}{
+		{name: "matching sha256 (control)", file: file, digest: "sha256:" + good},
+		{name: "no digest provided", file: file, digest: ""},
+		{name: "sha256 mismatch", file: file, digest: "sha256:" + fmt.Sprintf("%x", sha256.Sum256([]byte("other"))), wantErr: "sha256 checksum mismatch"},
+		{name: "unsupported algorithm", file: file, digest: "sha512:abcdef", wantErr: "unsupported digest algorithm: sha512:abcdef"},
+		{name: "digest without algorithm", file: file, digest: good, wantErr: "unsupported digest algorithm"},
+		{name: "uppercase algorithm", file: file, digest: "SHA256:" + good, wantErr: "unsupported digest algorithm"},
+		{name: "missing file", file: file + ".missing", digest: "sha256:" + good, wantErr: "failed to calculate sha256 checksum"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verifyDigest(tt.file, tt.digest)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
 			}
 		})
 	}

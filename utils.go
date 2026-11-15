@@ -211,3 +211,28 @@ func sha256Checksum(s string) (string, error) {
 
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
+
+// verifyDigest checks the file against a release digest in the "algorithm:hash" format.
+// An empty digest is not verified (older releases do not provide one), but a digest
+// using an unsupported algorithm is an error rather than silently skipped.
+func verifyDigest(filePath, digest string) error {
+	if digest == "" {
+		return nil
+	}
+
+	expectedHash, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok {
+		return fmt.Errorf("unsupported digest algorithm: %s", digest)
+	}
+
+	hash, err := sha256Checksum(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to calculate sha256 checksum: %w", err)
+	}
+
+	if hash != expectedHash {
+		return fmt.Errorf("sha256 checksum mismatch: expected %s, got %s", expectedHash, hash)
+	}
+
+	return nil
+}
