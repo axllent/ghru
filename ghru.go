@@ -18,6 +18,9 @@ import (
 	"golang.org/x/mod/semver"
 )
 
+// repoPattern matches a GitHub "owner/repo" string
+var repoPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
 // Latest returns the latest Release
 func (c *Config) Latest() (Release, error) {
 	latestRelease := Release{}
@@ -31,11 +34,19 @@ func (c *Config) Latest() (Release, error) {
 		currentVersion = "v" + currentVersion
 	}
 
+	// Parse the archive name template once, it is executed per release below
+	templ, err := template.New("format").Parse(c.ArchiveName)
+	if err != nil {
+		return latestRelease, fmt.Errorf("failed to parse archive template: %w", err)
+	}
+
 	baseURL := c.apiBaseURL
 	if baseURL == "" {
 		baseURL = "https://api.github.com"
 	}
-	releaseURL := fmt.Sprintf("%s/repos/%s/releases", baseURL, c.Repo)
+	// Request the maximum page size so the latest release is not missed when a
+	// repository has many newer releases (the GitHub default is only 30)
+	releaseURL := fmt.Sprintf("%s/repos/%s/releases?per_page=100", baseURL, c.Repo)
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(releaseURL)
@@ -45,7 +56,10 @@ func (c *Config) Latest() (Release, error) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return latestRelease, fmt.Errorf("failed to download file: received status code %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			return latestRelease, fmt.Errorf("failed to fetch releases: received status code %d (the GitHub API rate limit may have been exceeded)", resp.StatusCode)
+		}
+		return latestRelease, fmt.Errorf("failed to fetch releases: received status code %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -84,10 +98,6 @@ func (c *Config) Latest() (Release, error) {
 
 		var archiveName bytes.Buffer
 
-		templ, err := template.New("format").Parse(c.ArchiveName)
-		if err != nil {
-			return latestRelease, fmt.Errorf("failed to parse archive template: %w", err)
-		}
 		if err := templ.Execute(&archiveName, map[string]any{
 			"OS":      runtime.GOOS,
 			"Arch":    runtime.GOARCH,
@@ -198,6 +208,10 @@ func (c *Config) SelfUpdate() (Release, error) {
 
 	outFile := filepath.Join(tmpDir, filepath.Base(latestRelease.Name))
 
+	if err := validateDownloadURL(latestRelease.URL); err != nil {
+		return latestRelease, err
+	}
+
 	if err := downloadToFile(latestRelease.URL, outFile, downloadLimit(latestRelease.Size)); err != nil {
 		return latestRelease, err
 	}
@@ -254,8 +268,7 @@ func (c *Config) validConfig() error {
 	}
 
 	// Validate the org/repo format using a regex
-	re := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
-	if !re.MatchString(c.Repo) {
+	if !repoPattern.MatchString(c.Repo) {
 		return fmt.Errorf("repo must be in the format 'owner/repo'")
 	}
 

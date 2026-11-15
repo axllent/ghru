@@ -246,7 +246,11 @@ func extractArchive(filePath string, directory string) error {
 		}
 
 		// set file permissions, timestamps & uid/gid
-		_ = os.Chmod(filename, os.FileMode(header.Mode)) // #nosec
+		// Ownership and timestamps are best effort, but a failed chmod could leave
+		// the file with the wrong (eg: non-executable) permissions
+		if err := os.Chmod(filename, os.FileMode(header.Mode)); err != nil { // #nosec
+			return err
+		}
 		_ = os.Chtimes(filename, header.AccessTime, header.ModTime)
 		_ = os.Chown(filename, header.Uid, header.Gid)
 	}

@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,12 +54,21 @@ func downloadLimit(declaredSize int64) int64 {
 }
 
 // DownloadToFile downloads a URL to a file, failing if the body exceeds maxSize bytes
-func downloadToFile(url, fileName string, maxSize int64) error {
+func downloadToFile(downloadURL, fileName string, maxSize int64) error {
 	// Get the data
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(url)
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		// Never follow a redirect to a non-https URL
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return validateDownloadURL(req.URL.String())
+		},
+	}
+	resp, err := client.Get(downloadURL)
 	if err != nil {
-		return fmt.Errorf("failed to download file from %s: %w", url, err)
+		return fmt.Errorf("failed to download file from %s: %w", downloadURL, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -76,16 +87,34 @@ func downloadToFile(url, fileName string, maxSize int64) error {
 		return fmt.Errorf("failed to create file %s: %w", fileName, err)
 	}
 
-	defer func() { _ = out.Close() }()
-
 	// Write the body to file, reading one byte past the limit to detect an oversized body
 	n, err := io.Copy(out, io.LimitReader(resp.Body, maxSize+1))
 	if err != nil {
+		_ = out.Close()
+		return err
+	}
+
+	// Close explicitly, a failure here can mean the data was not fully written
+	if err := out.Close(); err != nil {
 		return err
 	}
 
 	if n > maxSize {
 		return fmt.Errorf("failed to download file: size exceeds limit of %d bytes", maxSize)
+	}
+
+	return nil
+}
+
+// validateDownloadURL ensures a download URL is an absolute https URL
+func validateDownloadURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid download URL: %w", err)
+	}
+
+	if u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("download URL must be an absolute https URL: %s", rawURL)
 	}
 
 	return nil
@@ -177,21 +206,20 @@ func replaceFile(dst, src string) error {
 		return err
 	}
 
+	// The new binary is now in place, so cleanup failures below must not fail the update.
 	// Delete the old binary
 	if runtime.GOOS == "windows" {
-		tmpDir := os.TempDir()
-		delFile := filepath.Join(tmpDir, filepath.Base(oldTmpAbs))
-		if err := renameFile(oldTmpAbs, delFile); err != nil {
-			return err
-		}
+		// A running program cannot be deleted on Windows, so move it to os.TempDir()
+		delFile := filepath.Join(os.TempDir(), filepath.Base(oldTmpAbs))
+		_ = renameFile(oldTmpAbs, delFile)
 	} else {
-		if err := os.Remove(oldTmpAbs); err != nil {
-			return err
-		}
+		_ = os.Remove(oldTmpAbs)
 	}
 
 	// Remove the src file
-	return os.Remove(src)
+	_ = os.Remove(src)
+
+	return nil
 }
 
 // GetTempDir will create & return a temporary directory

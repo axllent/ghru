@@ -410,3 +410,84 @@ func TestDownloadLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDownloadURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		wantErr bool
+	}{
+		{name: "https URL (control)", url: "https://github.com/owner/repo/releases/download/v1/app.tar.gz"},
+		{name: "http URL", url: "http://github.com/owner/repo/app.tar.gz", wantErr: true},
+		{name: "file URL", url: "file:///etc/passwd", wantErr: true},
+		{name: "empty URL", url: "", wantErr: true},
+		{name: "scheme-relative URL", url: "//github.com/app.tar.gz", wantErr: true},
+		{name: "https without host", url: "https:///app.tar.gz", wantErr: true},
+		{name: "uppercase scheme is normalised", url: "HTTPS://github.com/app.tar.gz"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDownloadURL(tt.url)
+			if tt.wantErr && err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestDownloadToFileRejectsInsecureRedirect(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("payload"))
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	out := filepath.Join(t.TempDir(), "out.bin")
+	err := downloadToFile(redirector.URL, out, maxDownloadSize)
+	if err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("expected the http redirect to be rejected, got %v", err)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Error("no file should be created when the redirect is rejected")
+	}
+}
+
+func TestReplaceFileCleanupFailureIsNotAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+
+	dstDir := t.TempDir()
+	srcDir := t.TempDir()
+	dst := filepath.Join(dstDir, "app")
+	src := filepath.Join(srcDir, "src")
+	if err := os.WriteFile(dst, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("NEW"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// A read-only source directory means the final os.Remove(src) fails
+	if err := os.Chmod(srcDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(srcDir, 0o755) }()
+
+	if err := replaceFile(dst, src); err != nil {
+		t.Fatalf("a cleanup failure after a successful swap must not be reported: %v", err)
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "NEW" {
+		t.Errorf("expected the new binary in place, got %q (err %v)", got, err)
+	}
+}

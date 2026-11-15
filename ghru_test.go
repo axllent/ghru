@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -340,5 +341,66 @@ func TestIsNewerThanDoesNotModifyRelease(t *testing.T) {
 				t.Errorf("IsNewerThan modified Tag: got %q, want %q", r.Tag, tt.tag)
 			}
 		})
+	}
+}
+
+func TestLatestRequestsLargePageSize(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		makeReleasesHandler("v2.0.0", false)(w, r)
+	}))
+	defer srv.Close()
+
+	cfg := Config{Repo: "owner/repo", ArchiveName: "app-{{.OS}}-{{.Arch}}", BinaryName: "app", CurrentVersion: "1.0.0", apiBaseURL: srv.URL}
+	if _, err := cfg.Latest(); err != nil {
+		t.Fatal(err)
+	}
+	if gotQuery != "per_page=100" {
+		t.Errorf("expected query %q, got %q", "per_page=100", gotQuery)
+	}
+}
+
+func TestLatestStatusErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{name: "not found", status: http.StatusNotFound, want: "failed to fetch releases: received status code 404"},
+		{name: "server error", status: http.StatusInternalServerError, want: "failed to fetch releases: received status code 500"},
+		{name: "forbidden suggests rate limit", status: http.StatusForbidden, want: "rate limit"},
+		{name: "too many requests suggests rate limit", status: http.StatusTooManyRequests, want: "rate limit"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+
+			cfg := Config{Repo: "owner/repo", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0", apiBaseURL: srv.URL}
+			_, err := cfg.Latest()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+			if strings.Contains(err.Error(), "download file") {
+				t.Errorf("error should not mention downloading a file: %v", err)
+			}
+		})
+	}
+}
+
+func TestLatestInvalidArchiveTemplate(t *testing.T) {
+	// The template must be rejected even when no release is available to render it
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+
+	cfg := Config{Repo: "owner/repo", ArchiveName: "app-{{.OS", BinaryName: "app", CurrentVersion: "1.0.0", apiBaseURL: srv.URL}
+	if _, err := cfg.Latest(); err == nil || !strings.Contains(err.Error(), "failed to parse archive template") {
+		t.Fatalf("expected a template error, got %v", err)
 	}
 }

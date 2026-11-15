@@ -62,6 +62,7 @@ func unzip(src string, dest string) ([]string, error) {
 
 		rc, err := f.Open()
 		if err != nil {
+			_ = outFile.Close()
 			return filenames, err
 		}
 
