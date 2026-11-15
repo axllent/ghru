@@ -251,3 +251,63 @@ func TestReplaceFileStaleNewFile(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceFileRollsBackOnFailure(t *testing.T) {
+	tests := []struct {
+		name       string
+		failOnCall int // 1-based rename call to fail, 0 for none
+		wantErr    bool
+		wantDst    string
+	}{
+		{name: "no failure (control)", wantDst: "NEW"},
+		{name: "first rename fails", failOnCall: 1, wantErr: true, wantDst: "OLD"},
+		{name: "second rename fails, original restored", failOnCall: 2, wantErr: true, wantDst: "OLD"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dst := filepath.Join(dir, "app")
+			src := filepath.Join(dir, "src")
+			if err := os.WriteFile(dst, []byte("OLD"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(src, []byte("NEW"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			orig := renameFile
+			defer func() { renameFile = orig }()
+			calls := 0
+			renameFile = func(oldpath, newpath string) error {
+				calls++
+				if calls == tt.failOnCall {
+					return fmt.Errorf("injected rename failure")
+				}
+				return orig(oldpath, newpath)
+			}
+
+			err := replaceFile(dst, src)
+			if tt.wantErr && err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			got, readErr := os.ReadFile(dst)
+			if readErr != nil {
+				t.Fatalf("binary missing from its path: %v", readErr)
+			}
+			if string(got) != tt.wantDst {
+				t.Errorf("expected %q at dst, got %q", tt.wantDst, got)
+			}
+
+			for _, leftover := range []string{dst + ".new", dst + ".old"} {
+				if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+					t.Errorf("%s should not remain", filepath.Base(leftover))
+				}
+			}
+		})
+	}
+}

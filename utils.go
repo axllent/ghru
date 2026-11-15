@@ -61,6 +61,9 @@ func downloadToFile(url, fileName string) error {
 	return err
 }
 
+// renameFile is os.Rename, replaceable in tests to simulate failures
+var renameFile = os.Rename
+
 // ReplaceFile replaces one file with another.
 // Running files cannot be overwritten, so it has to be moved
 // and the new binary saved to the original path. This requires
@@ -129,12 +132,18 @@ func replaceFile(dst, src string) error {
 	}
 
 	// Rename the current executable to <binary>.old
-	if err := os.Rename(dst, oldTmpAbs); err != nil {
+	if err := renameFile(dst, oldTmpAbs); err != nil {
+		_ = os.Remove(newTmpAbs)
 		return err
 	}
 
 	// Rename the <binary>.new to current executable
-	if err := os.Rename(newTmpAbs, dst); err != nil {
+	if err := renameFile(newTmpAbs, dst); err != nil {
+		// Restore the original executable so the path is never left empty
+		if rollbackErr := renameFile(oldTmpAbs, dst); rollbackErr != nil {
+			return fmt.Errorf("%w (rollback also failed, original binary remains at %s: %v)", err, oldTmpAbs, rollbackErr)
+		}
+		_ = os.Remove(newTmpAbs)
 		return err
 	}
 
@@ -142,7 +151,7 @@ func replaceFile(dst, src string) error {
 	if runtime.GOOS == "windows" {
 		tmpDir := os.TempDir()
 		delFile := filepath.Join(tmpDir, filepath.Base(oldTmpAbs))
-		if err := os.Rename(oldTmpAbs, delFile); err != nil {
+		if err := renameFile(oldTmpAbs, delFile); err != nil {
 			return err
 		}
 	} else {
