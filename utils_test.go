@@ -491,3 +491,58 @@ func TestReplaceFileCleanupFailureIsNotAnError(t *testing.T) {
 		t.Errorf("expected the new binary in place, got %q (err %v)", got, err)
 	}
 }
+
+func TestReplaceFileRollbackAlsoFails(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "app")
+	src := filepath.Join(dir, "src")
+	if err := os.WriteFile(dst, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("NEW"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	orig := renameFile
+	defer func() { renameFile = orig }()
+	calls := 0
+	renameFile = func(oldpath, newpath string) error {
+		calls++
+		if calls >= 2 { // the swap and the rollback both fail
+			return fmt.Errorf("injected rename failure %d", calls)
+		}
+		return orig(oldpath, newpath)
+	}
+
+	err := replaceFile(dst, src)
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	for _, want := range []string{"injected rename failure 2", "rollback also failed", dst + ".old", "injected rename failure 3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected error to contain %q, got %v", want, err)
+		}
+	}
+
+	// The original binary must be recoverable from the path named in the error
+	got, readErr := os.ReadFile(dst + ".old")
+	if readErr != nil || string(got) != "OLD" {
+		t.Errorf("expected the original binary at .old, got %q (err %v)", got, readErr)
+	}
+}
+
+func TestDownloadToFileWriteFailure(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("payload"))
+	}))
+	defer srv.Close()
+
+	// Writes to /dev/full fail with ENOSPC, which must be reported
+	if err := downloadToFile(srv.URL, "/dev/full", maxDownloadSize); err == nil {
+		t.Fatal("expected a write error, got nil")
+	}
+}

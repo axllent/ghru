@@ -13,6 +13,9 @@ import (
 	"syscall"
 )
 
+// chmodFile is os.Chmod, replaceable in tests to simulate failures
+var chmodFile = os.Chmod
+
 // TarExtract extracts a archive from the file inputFilePath.
 // It tries to create the directory structure outputFilePath contains if it doesn't exist.
 // It returns potential errors to be checked or nil if everything works.
@@ -248,7 +251,7 @@ func extractArchive(filePath string, directory string) error {
 		// set file permissions, timestamps & uid/gid
 		// Ownership and timestamps are best effort, but a failed chmod could leave
 		// the file with the wrong (eg: non-executable) permissions
-		if err := os.Chmod(filename, os.FileMode(header.Mode)); err != nil { // #nosec
+		if err := chmodFile(filename, os.FileMode(header.Mode)); err != nil { // #nosec
 			return err
 		}
 		_ = os.Chtimes(filename, header.AccessTime, header.ModTime)

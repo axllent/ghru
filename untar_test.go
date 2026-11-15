@@ -3,6 +3,7 @@ package ghru
 import (
 	"archive/tar"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,6 +235,33 @@ func TestTarExtractSizeLimit(t *testing.T) {
 			err := tarExtract(createTarGzArchive(t, tt.files), filepath.Join(t.TempDir(), "out"))
 			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "extraction limit")) {
 				t.Fatalf("expected an extraction limit error, got %v", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestTarExtractChmodFailure(t *testing.T) {
+	orig := chmodFile
+	defer func() { chmodFile = orig }()
+
+	tests := []struct {
+		name    string
+		chmod   func(string, os.FileMode) error
+		wantErr bool
+	}{
+		{name: "chmod succeeds (control)", chmod: orig},
+		{name: "chmod fails", chmod: func(string, os.FileMode) error { return fmt.Errorf("injected chmod failure") }, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chmodFile = tt.chmod
+			err := tarExtract(createTarGzArchive(t, map[string]string{"app": "bin"}), filepath.Join(t.TempDir(), "out"))
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "injected chmod failure")) {
+				t.Fatalf("expected the chmod error, got %v", err)
 			}
 			if !tt.wantErr && err != nil {
 				t.Fatalf("unexpected error: %v", err)

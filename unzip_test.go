@@ -185,3 +185,46 @@ func TestUnzipSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+// openFilesFor returns the open file descriptors of this process that point at path.
+func openFilesFor(t *testing.T, path string) []string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("/proc/self/fd is not available")
+	}
+	var open []string
+	for _, e := range entries {
+		if target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name())); err == nil && target == path {
+			open = append(open, e.Name())
+		}
+	}
+	return open
+}
+
+func TestUnzipClosesOutputFileWhenEntryCannotBeOpened(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "test.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	// An unsupported compression method makes f.Open() fail after the output file is created
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: "app", Method: 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("data"))
+	_ = zw.Close()
+	_ = f.Close()
+
+	dest := t.TempDir()
+	_, err = unzip(archive, dest)
+	if err == nil {
+		t.Fatal("expected an error for an unsupported compression method")
+	}
+
+	if open := openFilesFor(t, filepath.Join(dest, "app")); len(open) > 0 {
+		t.Errorf("output file descriptor leaked: %v", open)
+	}
+}
