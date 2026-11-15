@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -238,12 +239,15 @@ func TestReplaceFileStaleNewFile(t *testing.T) {
 				t.Errorf("expected %q, got %q", "NEW-BINARY", got)
 			}
 
-			fi, err := os.Stat(dst)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if fi.Mode().Perm()&0o100 == 0 {
-				t.Errorf("expected replaced binary to be executable, got %v", fi.Mode())
+			// Windows does not report an executable permission bit
+			if runtime.GOOS != "windows" {
+				fi, err := os.Stat(dst)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fi.Mode().Perm()&0o100 == 0 {
+					t.Errorf("expected replaced binary to be executable, got %v", fi.Mode())
+				}
 			}
 
 			if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
@@ -461,6 +465,9 @@ func TestDownloadToFileRejectsInsecureRedirect(t *testing.T) {
 }
 
 func TestReplaceFileCleanupFailureIsNotAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not prevent deletion on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks do not apply to root")
 	}
