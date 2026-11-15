@@ -262,7 +262,7 @@ func (c *Config) validConfig() error {
 	}
 
 	// Validate the org/repo format using a regex
-	re := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+/[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
+	re := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	if !re.MatchString(c.Repo) {
 		return fmt.Errorf("repo must be in the format 'owner/repo'")
 	}

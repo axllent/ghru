@@ -53,6 +53,34 @@ func TestValidConfig(t *testing.T) {
 			name:   "valid config with dashes and dots in repo",
 			config: Config{Repo: "my-org/my.repo-v2", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
 		},
+		{
+			name:   "valid config with single character owner and repo",
+			config: Config{Repo: "a/b", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+		},
+		{
+			name:   "valid config with single character repo",
+			config: Config{Repo: "owner/r", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+		},
+		{
+			name:    "empty repo name after slash",
+			config:  Config{Repo: "owner/", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+			wantErr: "repo must be in the format 'owner/repo'",
+		},
+		{
+			name:    "repo name starting with a dot",
+			config:  Config{Repo: "owner/.repo", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+			wantErr: "repo must be in the format 'owner/repo'",
+		},
+		{
+			name:    "owner starting with a dash",
+			config:  Config{Repo: "-a/b", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+			wantErr: "repo must be in the format 'owner/repo'",
+		},
+		{
+			name:    "parent traversal in repo",
+			config:  Config{Repo: "a/../b", ArchiveName: "app", BinaryName: "app", CurrentVersion: "1.0.0"},
+			wantErr: "repo must be in the format 'owner/repo'",
+		},
 	}
 
 	for _, tt := range tests {
