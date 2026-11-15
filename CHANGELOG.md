@@ -1,5 +1,26 @@
 # Changelog
 
+## [v2.3.0]
+
+- Reject release asset names containing path components, which could write the download outside the temporary directory
+- Fail when a release digest uses an unsupported algorithm instead of skipping verification
+- Limit downloads and extracted archives to 2 GiB, and limit a download to the size declared by the release when available
+- Require `https` for release downloads, including redirects
+- Fix `IsNewerThan` modifying the tag of the release it is called on
+- Fix tar and zip archives with a `./` root directory entry being rejected
+- Fix a stale `<binary>.new` file corrupting the replacement binary
+- Restore the original binary if replacing it fails
+- Do not report an error when cleanup fails after the binary was replaced successfully
+- Report a failed `chmod` when extracting tar archives
+- Close the output file when a zip entry cannot be opened
+- Accept single character owner and repository names
+- Request 100 releases per page instead of 30
+- Report release fetch failures as such, with a hint when the GitHub API rate limit may have been exceeded
+- Report an invalid archive name template even when no releases are returned
+- Compile the repository pattern and parse the archive name template once
+- Add tests for the new behaviour
+- Update Go dependencies
+
 ## [v2.2.3]
 
 - Update IsNewerThan function to handle invalid semantic versions
